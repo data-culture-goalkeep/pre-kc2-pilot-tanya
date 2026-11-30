@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Navbar } from "@/components/navbar";
 import { isCurrentUserAdmin } from "@/lib/auth/admin";
+import { OfflineStatusBar } from "@/components/offline-status-bar";
+import { isOfflineEnabled } from "@/lib/offline/status";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -17,6 +19,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
       <body>
         <a href="#main-content" className="sr-only z-50 rounded-lg bg-card px-4 py-3 focus:not-sr-only focus:fixed focus:left-4 focus:top-4">Skip to content</a>
         <Navbar isAdmin={isAdmin} />
+        {isOfflineEnabled() ? <OfflineStatusBar /> : null}
         <main id="main-content" tabIndex={-1} className="mx-auto min-h-[70vh] max-w-7xl px-4 py-8 sm:px-6 lg:px-8">{children}</main>
         <footer className="mx-auto max-w-7xl border-t border-border px-4 py-5 text-xs text-muted-foreground sm:px-6 lg:px-8">Happy Feet Home · Pre-KC2 practice dashboard</footer>
       </body>
