@@ -7,6 +7,7 @@ export type OfflineStatus = {
   pendingCount: number;
   lastSyncedAt: string | null;
   beneficiariesCached: boolean;
+  shellReady: boolean;
 };
 
 export function getOfflineStatus(status: OfflineStatus) {
@@ -14,6 +15,6 @@ export function getOfflineStatus(status: OfflineStatus) {
     connection: status.online ? "Online" : "Offline",
     pendingText: `${status.pendingCount} pending`,
     lastSyncedAt: status.lastSyncedAt,
-    ready: status.beneficiariesCached && status.lastSyncedAt !== null,
+    ready: status.shellReady && status.beneficiariesCached && status.lastSyncedAt !== null,
   };
 }

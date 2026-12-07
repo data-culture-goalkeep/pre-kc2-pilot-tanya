@@ -20,12 +20,21 @@ test("new databases get all stores; upgrades add only missing version steps", ()
   assert.deepEqual(getUpgradePlan(2), []);
 });
 
-test("status requires a complete stored list and sync time", () => {
-  const base = { online: false, pendingCount: 0, lastSyncedAt: null, beneficiariesCached: false };
-  assert.deepEqual(getOfflineStatus(base), { connection: "Offline", pendingText: "0 pending", lastSyncedAt: null, ready: false });
-  assert.equal(getOfflineStatus({ ...base, beneficiariesCached: true }).ready, false);
+test("status requires the app shell, a complete stored list and sync time", () => {
   const lastSyncedAt = "2026-11-25T10:00:00Z";
-  assert.equal(getOfflineStatus({ ...base, online: true, lastSyncedAt }).ready, false);
-  assert.deepEqual(getOfflineStatus({ ...base, online: true, pendingCount: 2, lastSyncedAt, beneficiariesCached: true }),
-    { connection: "Online", pendingText: "2 pending", lastSyncedAt, ready: true });
+  for (const online of [false, true]) {
+    for (const shellReady of [false, true]) {
+      for (const beneficiariesCached of [false, true]) {
+        for (const synced of [false, true]) {
+          const status = { online, pendingCount: 2, lastSyncedAt: synced ? lastSyncedAt : null, beneficiariesCached, shellReady };
+          assert.deepEqual(getOfflineStatus(status), {
+            connection: online ? "Online" : "Offline",
+            pendingText: "2 pending",
+            lastSyncedAt: status.lastSyncedAt,
+            ready: shellReady && beneficiariesCached && synced,
+          });
+        }
+      }
+    }
+  }
 });
