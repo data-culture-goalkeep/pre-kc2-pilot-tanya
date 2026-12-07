@@ -300,3 +300,15 @@ Current code tree contains no `tests/` directory even though `package.json` has 
 - No Dexie or service-worker implementation exists to test yet; browser offline behavior, quota, encryption, and Background Sync support remain implementation tests.
 - No build, lint, typecheck, or app test command was run. The audit found no checked-in `tests/` directory.
 - The schema sketch is a design aid, not an applied or reviewed migration. Organization FKs/RLS, RPC security mode, legacy backfill and retention need the P0 decisions above.
+
+## Deferred until before any real data
+
+Decision update: Happy Feet is a dummy-data offline proof of concept only. The access-model implementation is deferred, not waived. Before any real beneficiary data is downloaded or used offline:
+
+- Create organisation and membership tables and enforce tenant isolation.
+- Require approved-user checks for download, upload and protected application access.
+- Tighten anonymous (anon) policies and review RPC grants.
+- Implement production-grade offline authentication, local unlock, expiry, revocation and account switching.
+- Implement local data protection, including minimisation, encryption and retention/device-loss policy.
+
+Part A uses native IndexedDB without new dependencies; Dexie and the service worker are deferred to a later PR. Part A has no offline app shell, no upload or mutation path, and no offline data-entry UI. The readiness label refers only to the local beneficiary snapshot. Never enable this POC with real data. The feature flag defaults off and must only be enabled on the dummy-data preview after review.
