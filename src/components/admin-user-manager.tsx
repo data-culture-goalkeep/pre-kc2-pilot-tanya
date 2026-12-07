@@ -48,6 +48,7 @@ export function AdminUserManager() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads the user list once on mount
     void loadUsers();
   }, [loadUsers]);
 

@@ -8,11 +8,15 @@ test("flag is off unless explicitly true", () => {
   assert.equal(isOfflineEnabled("true"), true);
 });
 
+function storeNames(plan: readonly { stores: readonly { name: string }[] }[]): string[] {
+  return plan.flatMap((step) => step.stores.map((store) => store.name));
+}
+
 test("new databases get all stores; upgrades add only missing version steps", () => {
   assert.equal(schemaVersion, 2);
-  assert.deepEqual(getUpgradePlan(0).flatMap((step) => Array.from(step.stores, (store) => store.name)),
+  assert.deepEqual(storeNames(getUpgradePlan(0)),
     ["beneficiaries", "pending_changes", "sync_state"]);
-  assert.deepEqual(getUpgradePlan(1).flatMap((step) => Array.from(step.stores, (store) => store.name)), ["sync_state"]);
+  assert.deepEqual(storeNames(getUpgradePlan(1)), ["sync_state"]);
   assert.deepEqual(getUpgradePlan(2), []);
 });
 
