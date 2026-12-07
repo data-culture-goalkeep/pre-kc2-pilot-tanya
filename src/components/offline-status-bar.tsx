@@ -4,9 +4,10 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { openOfflineDatabase, readCacheStatus } from "@/lib/offline/database";
 import { downloadBeneficiaries } from "@/lib/offline/download";
+import { isOfflineShellReady } from "@/lib/offline/shell";
 import { getOfflineStatus, isOfflineEnabled, type OfflineStatus } from "@/lib/offline/status";
 
-const initialStatus: OfflineStatus = {
+const initialStatus: Omit<OfflineStatus, "shellReady"> = {
   online: false,
   pendingCount: 0,
   lastSyncedAt: null,
@@ -16,9 +17,41 @@ const initialStatus: OfflineStatus = {
 export function OfflineStatusBar() {
   const pathname = usePathname();
   const [status, setStatus] = useState(initialStatus);
+  const [shellReady, setShellReady] = useState(false);
   const [warning, setWarning] = useState<string | null>(null);
   const enabled = isOfflineEnabled();
   const authPage = pathname.startsWith("/login") || pathname.startsWith("/reset-password") || pathname.startsWith("/auth/");
+
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let generation = 0;
+    async function checkShell() {
+      const current = ++generation;
+      const ready = await isOfflineShellReady();
+      if (!cancelled && current === generation) setShellReady(ready);
+    }
+    function refreshShell() {
+      void checkShell();
+    }
+    window.addEventListener("online", refreshShell);
+    window.addEventListener("offline", refreshShell);
+    window.addEventListener("focus", refreshShell);
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("controllerchange", refreshShell);
+      void navigator.serviceWorker.ready.then(() => {
+        if (!cancelled) refreshShell();
+      });
+    }
+    void checkShell();
+    return () => {
+      cancelled = true;
+      window.removeEventListener("online", refreshShell);
+      window.removeEventListener("offline", refreshShell);
+      window.removeEventListener("focus", refreshShell);
+      if ("serviceWorker" in navigator) navigator.serviceWorker.removeEventListener("controllerchange", refreshShell);
+    };
+  }, [enabled]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -41,7 +74,10 @@ export function OfflineStatusBar() {
         if (!authPage && navigator.onLine) {
           try {
             await downloadBeneficiaries(db, controller.signal);
-            if (!controller.signal.aborted) setWarning(null);
+            if (!controller.signal.aborted) {
+              setWarning(null);
+              window.dispatchEvent(new Event("hfh-beneficiaries-cached"));
+            }
           } catch {
             if (!controller.signal.aborted) setWarning("Download unavailable; cached data may be out of date.");
           }
@@ -77,14 +113,19 @@ export function OfflineStatusBar() {
   }, [enabled, authPage]);
 
   if (!enabled) return null;
-  const view = getOfflineStatus(status);
+  const view = getOfflineStatus({ ...status, shellReady });
   return (
     <div role="status" className="border-b border-border bg-card px-4 py-2 text-sm">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-1">
         <span className="font-medium">{view.connection}</span>
         <span>{view.pendingText}</span>
         <span>Last synced: {view.lastSyncedAt ? new Date(view.lastSyncedAt).toLocaleString() : "Never"}</span>
-        {!authPage && view.ready ? <span>Ready for offline (data only; app shell pending)</span> : null}
+        {!authPage ? (
+          <span>{view.ready ? "Ready for offline" : !shellReady ? "Preparing offline: app shell not cached yet" : "Preparing offline: beneficiary list not cached yet"}</span>
+        ) : null}
+        {!authPage && view.ready ? (
+          <button type="button" className="underline" onClick={() => window.location.assign("/offline")}>Offline beneficiaries</button>
+        ) : null}
         {warning ? <span>{warning}</span> : null}
       </div>
     </div>

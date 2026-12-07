@@ -312,3 +312,9 @@ Decision update: Happy Feet is a dummy-data offline proof of concept only. The a
 - Implement local data protection, including minimisation, encryption and retention/device-loss policy.
 
 Part A uses native IndexedDB without new dependencies; Dexie and the service worker are deferred to a later PR. Part A has no offline app shell, no upload or mutation path, and no offline data-entry UI. The readiness label refers only to the local beneficiary snapshot. Never enable this POC with real data. The feature flag defaults off and must only be enabled on the dummy-data preview after review.
+
+## Part B: offline app shell
+
+- The versioned service worker caches only the anonymous `/offline` HTML (fetched without credentials), its same-origin Next static assets and `/happy-feet-home-logo.png`. Static assets are cache-first; navigations are network-first and use the shell only on a network exception. Login, auth, recovery, API, cross-origin requests and authenticated navigation responses are never cached. No tokens or beneficiary data are stored in Cache Storage.
+- The read-only shell loads the existing IndexedDB snapshot, not server data. Readiness requires an activated worker, the cached shell and a complete beneficiary snapshot with a sync time. This remains a dummy-data POC; shared-device access and local authentication are not production-safe.
+- To switch off, set `NEXT_PUBLIC_OFFLINE_ENABLED=false` and redeploy. On the next successful online load the non-rendering registration component unregisters workers and removes `hfh-offline-` caches; close/reopen other controlled tabs. Disconnected devices cannot receive the new flag immediately. IndexedDB is intentionally preserved. Bump the cache version in both `public/sw.js` and `src/lib/offline/shell.ts` whenever the shell changes.
