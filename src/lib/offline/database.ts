@@ -1,4 +1,5 @@
 import { DATABASE_NAME, getUpgradePlan, schemaVersion } from "./schema";
+import { applySyncResults, type OutboxItem, type SyncResult } from "./outbox";
 
 export type OfflineBeneficiary = {
   beneficiary_id: string;
@@ -94,4 +95,42 @@ export async function readCacheStatus(db: IDBDatabase) {
     lastSyncedAt: state?.lastSyncedAt ?? null,
     beneficiariesCached: state !== undefined && state.count === count,
   };
+}
+
+export async function addPendingChange(db: IDBDatabase, item: OutboxItem) {
+  const transaction = db.transaction("pending_changes", "readwrite");
+  const done = completed(transaction);
+  transaction.objectStore("pending_changes").add(item);
+  await done;
+}
+
+export async function listPendingChanges(db: IDBDatabase): Promise<OutboxItem[]> {
+  return result(db.transaction("pending_changes").objectStore("pending_changes").getAll());
+}
+
+export async function removePendingChange(db: IDBDatabase, acknowledgement: SyncResult) {
+  if (acknowledgement.result !== "saved" && acknowledgement.result !== "already_saved") return;
+  const transaction = db.transaction("pending_changes", "readwrite");
+  const done = completed(transaction);
+  transaction.objectStore("pending_changes").delete(acknowledgement.id);
+  await done;
+}
+
+export async function reconcilePendingChanges(db: IDBDatabase, results: readonly SyncResult[]) {
+  const transaction = db.transaction("pending_changes", "readwrite");
+  const done = completed(transaction);
+  const store = transaction.objectStore("pending_changes");
+  const request = store.getAll();
+  // Queue writes within the request callback so the transaction remains active.
+  request.onsuccess = () => {
+    const items = request.result as OutboxItem[];
+    const updated = applySyncResults(items, results);
+    const remaining = new Map(updated.map((item) => [item.id, item]));
+    for (const item of items) {
+      const next = remaining.get(item.id);
+      if (!next) store.delete(item.id);
+      else if (next !== item) store.put(next);
+    }
+  };
+  await done;
 }
