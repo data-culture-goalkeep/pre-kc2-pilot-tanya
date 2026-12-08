@@ -8,17 +8,21 @@ import { uploadPendingChanges } from "@/lib/offline/upload";
 import { isOfflineShellReady } from "@/lib/offline/shell";
 import { getOfflineStatus, isOfflineEnabled, type OfflineStatus } from "@/lib/offline/status";
 
-const initialStatus: Omit<OfflineStatus, "shellReady"> = {
+const initialStatus: Omit<OfflineStatus, "shellReady"> & { interrupted: boolean; persistence: boolean | null } = {
   online: false,
   pendingCount: 0,
   lastSyncedAt: null,
   beneficiariesCached: false,
+  complete: false,
+  interrupted: false,
+  persistence: null,
 };
 
 export function OfflineStatusBar() {
   const pathname = usePathname();
   const [status, setStatus] = useState(initialStatus);
   const [shellReady, setShellReady] = useState(false);
+  const [downloadCount, setDownloadCount] = useState<number | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const enabled = isOfflineEnabled();
   const authPage = pathname.startsWith("/login") || pathname.startsWith("/reset-password") || pathname.startsWith("/auth/");
@@ -80,7 +84,12 @@ export function OfflineStatusBar() {
               setWarning("Sign in to upload pending records.");
             } else if (upload === "ok") {
               window.dispatchEvent(new Event("hfh-outbox-updated"));
-              await downloadBeneficiaries(db, controller.signal);
+              await downloadBeneficiaries(db, controller.signal, (count) => {
+                if (!controller.signal.aborted) {
+                  setDownloadCount(count);
+                  setStatus((previous) => ({ ...previous, complete: false, interrupted: true }));
+                }
+              });
             }
             if (!controller.signal.aborted) {
               if (upload !== "sign_in") setWarning(null);
@@ -88,6 +97,11 @@ export function OfflineStatusBar() {
             }
           } catch {
             if (!controller.signal.aborted) setWarning(null);
+          } finally {
+            if (!controller.signal.aborted) {
+              setDownloadCount(null);
+              window.dispatchEvent(new Event("hfh-beneficiaries-cached"));
+            }
           }
         }
         const after = await readCacheStatus(db);
@@ -133,12 +147,13 @@ export function OfflineStatusBar() {
         <span>{view.pendingText}</span>
         <span>Last synced: {view.lastSyncedAt ? new Date(view.lastSyncedAt).toLocaleString() : "Never"}</span>
         {!authPage ? (
-          <span>{view.ready ? "Ready for offline" : !shellReady ? "Preparing offline: app shell not cached yet" : "Preparing offline: beneficiary list not cached yet"}</span>
+          <span>{downloadCount !== null ? `Downloading beneficiary list... ${downloadCount} rows so far` : status.interrupted ? "Last download did not finish; showing the previous list." : view.ready ? "Ready for offline" : !shellReady ? "Preparing offline: app shell not cached yet" : "Preparing offline: beneficiary list not cached yet"}</span>
         ) : null}
-        {!authPage && view.ready ? (
+        {!authPage && (view.ready || status.lastSyncedAt !== null) ? (
           <button type="button" className="underline" onClick={() => window.location.assign("/offline")}>Offline beneficiaries</button>
         ) : null}
         {!authPage ? <button type="button" className="underline disabled:opacity-50" disabled={!status.online} onClick={() => window.dispatchEvent(new Event("hfh-sync-now"))}>Sync now</button> : null}
+        {status.persistence === false ? <span className="text-xs">Storage may be cleared by the browser</span> : null}
         {warning ? <span>{warning}</span> : null}
       </div>
     </div>

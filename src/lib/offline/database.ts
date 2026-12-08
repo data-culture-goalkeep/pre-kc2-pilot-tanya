@@ -1,5 +1,6 @@
 import { DATABASE_NAME, getUpgradePlan, schemaVersion } from "./schema";
 import { applySyncResults, type OutboxItem, type SyncResult } from "./outbox";
+import { clampLimit, matchesBeneficiarySearch } from "./paging";
 
 export type OfflineBeneficiary = {
   beneficiary_id: string;
@@ -10,9 +11,11 @@ export type OfflineBeneficiary = {
 
 export type SyncState = {
   id: "beneficiaries";
-  lastSyncedAt: string;
+  lastSyncedAt: string | null;
   cursor: string | null;
   count: number;
+  complete?: boolean;
+  persistence?: boolean | null;
 };
 
 export function openOfflineDatabase(): Promise<IDBDatabase> {
@@ -53,19 +56,94 @@ function completed(transaction: IDBTransaction): Promise<void> {
   });
 }
 
-export async function saveBeneficiaries(db: IDBDatabase, rows: OfflineBeneficiary[], lastSyncedAt: string) {
-  const transaction = db.transaction(["beneficiaries", "sync_state"], "readwrite");
+export async function upsertBeneficiaryPage(db: IDBDatabase, rows: readonly OfflineBeneficiary[]) {
+  const transaction = db.transaction("beneficiaries", "readwrite");
   const done = completed(transaction);
   const store = transaction.objectStore("beneficiaries");
-  store.clear();
   for (const row of rows) store.put(row);
-  const state: SyncState = { id: "beneficiaries", lastSyncedAt, cursor: null, count: rows.length };
-  transaction.objectStore("sync_state").put(state);
   await done;
 }
 
-export async function readBeneficiaries(db: IDBDatabase): Promise<OfflineBeneficiary[]> {
-  return result(db.transaction("beneficiaries").objectStore("beneficiaries").getAll());
+export async function finishBeneficiaryDownload(db: IDBDatabase, seen: ReadonlySet<string>, state: SyncState, signal: AbortSignal) {
+  const transaction = db.transaction(["beneficiaries", "sync_state"], "readwrite");
+  const done = completed(transaction);
+  function abort() {
+    try { transaction.abort(); } catch { /* Transaction already finished. */ }
+  }
+  signal.addEventListener("abort", abort, { once: true });
+  if (signal.aborted) abort();
+  else {
+    const store = transaction.objectStore("beneficiaries");
+    const request = store.openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (cursor) {
+        if (!seen.has(String(cursor.primaryKey))) cursor.delete();
+        cursor.continue();
+      } else {
+        transaction.objectStore("sync_state").put(state);
+      }
+    };
+  }
+  try { await done; } finally { signal.removeEventListener("abort", abort); }
+}
+
+export async function countBeneficiaries(db: IDBDatabase): Promise<number> {
+  return result(db.transaction("beneficiaries").objectStore("beneficiaries").count());
+}
+
+export async function readBeneficiaryPage(db: IDBDatabase, options: { offset: number; limit: number; search: string }): Promise<{ rows: OfflineBeneficiary[]; total: number; offset: number }> {
+  const transaction = db.transaction("beneficiaries");
+  const store = transaction.objectStore("beneficiaries");
+  const limit = clampLimit(options.limit);
+  const requestedOffset = Math.max(0, Math.trunc(options.offset));
+  const search = options.search.trim();
+  if (!search) {
+    return new Promise((resolve, reject) => {
+      const countRequest = store.count();
+      countRequest.onerror = () => reject(countRequest.error);
+      countRequest.onsuccess = () => {
+        const total = countRequest.result;
+        const offset = Math.min(requestedOffset, Math.max(0, Math.floor((total - 1) / limit) * limit));
+        const rows: OfflineBeneficiary[] = [];
+        const request = store.openCursor();
+        let skip = offset;
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) { resolve({ rows, total, offset }); return; }
+          if (skip) { const advance = skip; skip = 0; cursor.advance(advance); return; }
+          rows.push(cursor.value as OfflineBeneficiary);
+          if (rows.length === limit) resolve({ rows, total, offset });
+          else cursor.continue();
+        };
+      };
+    });
+  }
+  // A substring search scans records one at a time, retaining only a page.
+  return new Promise((resolve, reject) => {
+    const rows: OfflineBeneficiary[] = [];
+    let lastPage: OfflineBeneficiary[] = [];
+    let total = 0;
+    const request = store.openCursor();
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) {
+        const offset = Math.min(requestedOffset, Math.max(0, Math.floor((total - 1) / limit) * limit));
+        resolve({ rows: requestedOffset >= total ? lastPage : rows, total, offset });
+        return;
+      }
+      const row = cursor.value as OfflineBeneficiary;
+      if (matchesBeneficiarySearch(row.name_of_child, search)) {
+        if (total % limit === 0) lastPage = [];
+        lastPage.push(row);
+        if (total >= requestedOffset && rows.length < limit) rows.push(row);
+        total++;
+      }
+      cursor.continue();
+    };
+  });
 }
 
 export async function readSyncState(db: IDBDatabase): Promise<SyncState | undefined> {
@@ -94,6 +172,9 @@ export async function readCacheStatus(db: IDBDatabase) {
     pendingCount,
     lastSyncedAt: state?.lastSyncedAt ?? null,
     beneficiariesCached: state !== undefined && state.count === count,
+    complete: state !== undefined && state.complete !== false,
+    interrupted: state?.complete === false,
+    persistence: state?.persistence ?? null,
   };
 }
 

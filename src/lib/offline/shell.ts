@@ -1,4 +1,4 @@
-export const OFFLINE_CACHE_VERSION = "hfh-offline-v2";
+export const OFFLINE_CACHE_VERSION = "hfh-offline-v3";
 export const OFFLINE_CACHE_PREFIX = "hfh-offline-";
 export const OFFLINE_SHELL_PATH = "/offline";
 
