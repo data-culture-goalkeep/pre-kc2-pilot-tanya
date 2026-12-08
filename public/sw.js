@@ -1,4 +1,4 @@
-const CACHE_VERSION = "hfh-offline-v2";
+const CACHE_VERSION = "hfh-offline-v3";
 const SHELL_URL = "/offline";
 const LOGO_URL = "/happy-feet-home-logo.png";
 

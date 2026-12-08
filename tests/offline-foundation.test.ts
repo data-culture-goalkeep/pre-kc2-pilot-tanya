@@ -38,3 +38,10 @@ test("status requires the app shell, a complete stored list and sync time", () =
     }
   }
 });
+
+test("explicitly incomplete downloads are not ready; legacy complete field is optional", () => {
+  const status = { online: false, pendingCount: 0, lastSyncedAt: "2026-11-25T10:00:00Z", beneficiariesCached: true, shellReady: true };
+  assert.equal(getOfflineStatus({ ...status, complete: true }).ready, true);
+  assert.equal(getOfflineStatus({ ...status, complete: false }).ready, false);
+  assert.equal(getOfflineStatus(status).ready, true);
+});
