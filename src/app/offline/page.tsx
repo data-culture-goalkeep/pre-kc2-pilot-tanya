@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { openOfflineDatabase, readBeneficiaries, readSyncState, type OfflineBeneficiary } from "@/lib/offline/database";
+import { listPendingChanges, openOfflineDatabase, readBeneficiaries, readSyncState, type OfflineBeneficiary } from "@/lib/offline/database";
 import { isOfflineEnabled } from "@/lib/offline/status";
+import { OfflineBeneficiaryForm } from "@/components/forms/offline-beneficiary-form";
+import type { OutboxItem } from "@/lib/offline/outbox";
 
-type Snapshot = { rows: OfflineBeneficiary[]; lastSyncedAt: string | null };
+type Snapshot = { rows: OfflineBeneficiary[]; lastSyncedAt: string | null; outbox: OutboxItem[] };
 
 export default function OfflinePage() {
   const enabled = isOfflineEnabled();
@@ -20,10 +22,10 @@ export default function OfflinePage() {
       let db: IDBDatabase | undefined;
       try {
         db = await openOfflineDatabase();
-        const [rows, state] = await Promise.all([readBeneficiaries(db), readSyncState(db)]);
+        const [rows, state, outbox] = await Promise.all([readBeneficiaries(db), readSyncState(db), listPendingChanges(db)]);
         if (cancelled || current !== generation) return;
         const complete = state !== undefined && state.count === rows.length;
-        setSnapshot({ rows: complete ? rows : [], lastSyncedAt: complete ? state.lastSyncedAt : null });
+        setSnapshot({ rows: complete ? rows : [], lastSyncedAt: complete ? state.lastSyncedAt : null, outbox });
         setError(false);
       } catch {
         if (!cancelled && current === generation) setError(true);
@@ -35,12 +37,16 @@ export default function OfflinePage() {
       void load();
     }
     window.addEventListener("hfh-beneficiaries-cached", refresh);
+    window.addEventListener("hfh-outbox-changed", refresh);
+    window.addEventListener("hfh-outbox-updated", refresh);
     window.addEventListener("online", refresh);
     window.addEventListener("offline", refresh);
     void load();
     return () => {
       cancelled = true;
       window.removeEventListener("hfh-beneficiaries-cached", refresh);
+      window.removeEventListener("hfh-outbox-changed", refresh);
+      window.removeEventListener("hfh-outbox-updated", refresh);
       window.removeEventListener("online", refresh);
       window.removeEventListener("offline", refresh);
     };
@@ -50,7 +56,9 @@ export default function OfflinePage() {
   return (
     <section className="space-y-4">
       <h1 className="text-2xl font-semibold">Offline beneficiaries</h1>
-      <p className="text-sm text-muted-foreground">Read-only dummy-data preview. Other dashboards and data entry require internet.</p>
+      <p className="text-sm text-muted-foreground">Dummy-data preview. Add children locally; other dashboards and data entry require internet.</p>
+      <OfflineBeneficiaryForm />
+      {snapshot ? <OutboxSections items={snapshot.outbox} /> : null}
       {error ? <p role="alert">Local storage is unavailable. Reconnect and try again.</p> : !snapshot ? <p>Loading saved beneficiaries...</p> : (
         <>
           <p>Showing data as of the last sync: {snapshot.lastSyncedAt ? new Date(snapshot.lastSyncedAt).toLocaleString() : "Not yet synced"}</p>
@@ -78,5 +86,22 @@ export default function OfflinePage() {
         </>
       )}
     </section>
+  );
+}
+
+function OutboxSections({ items }: { items: OutboxItem[] }) {
+  return (
+    <div className="space-y-4">
+      {(["pending", "failed"] as const).map((state) => {
+        const rows = items.filter((item) => item.state === state).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        return <section key={state} className="space-y-2 rounded-lg border border-border p-4">
+          <h2 className="font-semibold">{state === "pending" ? "Waiting to upload" : "Needs review"} ({rows.length})</h2>
+          {rows.length ? <ul className="space-y-2">{rows.map((item) => <li key={item.id} className="text-sm">
+            {item.payload.name_of_child} · {item.payload.program} · {item.payload.status} · {new Date(item.createdAt).toLocaleString()}
+            {state === "failed" ? <p className="text-destructive">{item.lastError}</p> : null}
+          </li>)}</ul> : <p className="text-sm text-muted-foreground">No records.</p>}
+        </section>;
+      })}
+    </div>
   );
 }

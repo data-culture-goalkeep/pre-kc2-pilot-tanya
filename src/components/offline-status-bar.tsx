@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { openOfflineDatabase, readCacheStatus } from "@/lib/offline/database";
 import { downloadBeneficiaries } from "@/lib/offline/download";
+import { uploadPendingChanges } from "@/lib/offline/upload";
 import { isOfflineShellReady } from "@/lib/offline/shell";
 import { getOfflineStatus, isOfflineEnabled, type OfflineStatus } from "@/lib/offline/status";
 
@@ -73,13 +74,20 @@ export function OfflineStatusBar() {
         setStatus({ online: navigator.onLine, ...before });
         if (!authPage && navigator.onLine) {
           try {
-            await downloadBeneficiaries(db, controller.signal);
+            const upload = await uploadPendingChanges(db, controller.signal);
+            if (controller.signal.aborted) return;
+            if (upload === "sign_in") {
+              setWarning("Sign in to upload pending records.");
+            } else if (upload === "ok") {
+              window.dispatchEvent(new Event("hfh-outbox-updated"));
+              await downloadBeneficiaries(db, controller.signal);
+            }
             if (!controller.signal.aborted) {
-              setWarning(null);
+              if (upload !== "sign_in") setWarning(null);
               window.dispatchEvent(new Event("hfh-beneficiaries-cached"));
             }
           } catch {
-            if (!controller.signal.aborted) setWarning("Download unavailable; cached data may be out of date.");
+            if (!controller.signal.aborted) setWarning(null);
           }
         }
         const after = await readCacheStatus(db);
@@ -102,11 +110,15 @@ export function OfflineStatusBar() {
       setStatus((previous) => ({ ...previous, online: navigator.onLine }));
       void refresh();
     }
+    window.addEventListener("hfh-outbox-changed", connectionChanged);
+    window.addEventListener("hfh-sync-now", connectionChanged);
     window.addEventListener("online", connectionChanged);
     window.addEventListener("offline", connectionChanged);
     void refresh();
     return () => {
       controller.abort();
+      window.removeEventListener("hfh-outbox-changed", connectionChanged);
+      window.removeEventListener("hfh-sync-now", connectionChanged);
       window.removeEventListener("online", connectionChanged);
       window.removeEventListener("offline", connectionChanged);
     };
@@ -126,6 +138,7 @@ export function OfflineStatusBar() {
         {!authPage && view.ready ? (
           <button type="button" className="underline" onClick={() => window.location.assign("/offline")}>Offline beneficiaries</button>
         ) : null}
+        {!authPage ? <button type="button" className="underline disabled:opacity-50" disabled={!status.online} onClick={() => window.dispatchEvent(new Event("hfh-sync-now"))}>Sync now</button> : null}
         {warning ? <span>{warning}</span> : null}
       </div>
     </div>
