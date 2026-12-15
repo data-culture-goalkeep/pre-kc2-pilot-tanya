@@ -19,7 +19,7 @@ jobs:
       SUPABASE_PROJECT_REF: ktobhlqfeqdxydppczmm
       SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
     steps:
-      - name: Read the public heartbeat through the project API
+      - name: Write a heartbeat through the project API
         shell: bash
         run: |
           set -euo pipefail
@@ -34,13 +34,16 @@ jobs:
           curl --fail --silent --show-error \
             --connect-timeout 10 --max-time 30 \
             --retry 2 --retry-delay 5 --retry-max-time 110 \
-            --request GET \
-            "https://${SUPABASE_PROJECT_REF}.supabase.co/rest/v1/keepalive?select=id&id=eq.1&limit=1" \
+            --request PATCH \
+            "https://${SUPABASE_PROJECT_REF}.supabase.co/rest/v1/keepalive?id=eq.1" \
             --header "apikey: ${SUPABASE_PUBLISHABLE_KEY}" \
+            --header "Content-Type: application/json" \
+            --header "Prefer: return=representation" \
+            --data "{\"last_ping\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" \
             --output "$response_file"
 
           if ! jq -e 'type == "array" and length == 1 and .[0].id == 1' "$response_file" > /dev/null; then
             echo "::error::Unexpected database response. Check the project, public key and heartbeat table."
             exit 1
           fi
-          echo "Project Data API heartbeat succeeded for the approved test project."
+          echo "Project Data API heartbeat written for the approved test project."
